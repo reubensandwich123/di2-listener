@@ -249,6 +249,8 @@ function update(e, dv, src) {
   e.el.querySelector('.cnt').textContent = e.count + ' update' + (e.count === 1 ? '' : 's');
   let shown = hexDiff(u8, prev) || '(empty)';
   if (e.c.uuid.startsWith('00002a19') && u8.length) shown += '  → ' + u8[0] + '%';
+  // Shimano 2ac1, message type 00: gear position (decoded from a real R8150 log, 2026-12-02)
+  if (e.c.uuid.startsWith('00002ac1-5348') && u8[0] === 0 && u8.length >= 7) shown += '  → Front ' + u8[3] + '/' + u8[4] + ', Rear ' + u8[5] + '/' + u8[6];
   if (u8.length && u8.every(b => b >= 0x20 && b < 0x7f)) shown += '  "' + esc(new TextDecoder().decode(u8)) + '"';
   e.el.querySelector('.val').innerHTML = shown;
   if (changed) {
@@ -284,13 +286,15 @@ function onDisconnected() {
 const PHASES = [
   { key: 'idle', prep: 3, secs: 10, title: 'Hands off', text: "Don't touch the shifters. This records the background activity." },
   { key: 'right', prep: 4, secs: 15, title: 'Right shifter', text: 'Press both RIGHT shift buttons a few times, so the rear gears move.' },
-  { key: 'limit', prep: 10, secs: 12, title: 'Right shifter at its limit', prepText: 'Get ready: shift into the SMALLEST (hardest) rear cog now.', text: "Keep pressing the RIGHT button that would shift even harder. The gear can't change, so any reaction means the button presses themselves are visible." },
+  { key: 'limit', prep: 10, secs: 12, title: 'Right shifter at its limit', prepText: 'Get ready: shift into the SMALLEST (hardest) rear cog now, and finish before the countdown ends.', text: "Keep pressing the RIGHT button that would shift even harder. The gear can't change, so any reaction means the button presses themselves are visible." },
   { key: 'left', prep: 4, secs: 15, title: 'Left shifter', text: 'Press both LEFT shift buttons a few times.' }
 ];
 const test = { active: false, phase: null, data: {}, idleVals: {}, timer: null };
 
 function testRecord(e, u8, changed) {
   if (!test.active || !test.phase) return;
+  // ignore the first 3 s of the at-limit phase: the last shifts into the smallest cog often land there
+  if (test.phase.key === 'limit' && Date.now() - test.phaseStart < 3000) return;
   const k = test.phase.key, d = (test.data[k] ||= {}), r = (d[e.key] ||= { n: 0, fresh: 0 });
   r.n++;
   const h = hex(u8);
@@ -324,7 +328,7 @@ function runPhase(i) {
     $('tCount').textContent = left;
     if (Date.now() < end) return;
     if (prepping) {
-      prepping = false; end = Date.now() + ph.secs * 1000; test.phase = ph;
+      prepping = false; end = Date.now() + ph.secs * 1000; test.phase = ph; test.phaseStart = Date.now();
       $('tPhase').textContent = 'Now: ' + ph.title; $('tText').textContent = ph.text;
       log('--- Phase: ' + ph.title + ' (' + ph.secs + ' s) ---', 'mk');
       if (navigator.vibrate) try { navigator.vibrate(150); } catch (_) {}
