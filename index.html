@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Di2 Listener</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171a;--muted:#5d6670;--line:#e1e5ea;--accent:#1f6feb;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--flash:#fff1a8;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--fg:#e6edf3;--muted:#8b949e;--line:#30363d;--accent:#4493f8;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--flash:#4b3f00}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 2px}
+.sub{color:var(--muted);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 14px}
+.card h2{font-size:16px;margin:0 0 8px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--ok);color:var(--ok);vertical-align:middle}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+label{cursor:pointer}
+textarea{width:100%;font:13px var(--mono);background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:56px;margin-top:6px}
+.status{font-weight:600;margin-top:8px}
+.status.ok{color:var(--ok)}.status.bad{color:var(--bad)}.status.warn{color:var(--warn)}
+.chars{display:grid;gap:6px}
+.ch{border:1px solid var(--line);border-radius:8px;padding:8px;transition:background .8s}
+.ch.flash{background:var(--flash);transition:none}
+.ch .top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mono{font-family:var(--mono);font-size:13px;word-break:break-all}
+.hex b{color:var(--bad)}
+.phase{font-size:19px;font-weight:700;margin:6px 0 2px}
+.count{font-size:42px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.verdict{border-left:4px solid var(--accent);padding:10px 12px;background:var(--bg);border-radius:6px;margin-top:10px}
+.verdict.good{border-color:var(--ok)}.verdict.bad{border-color:var(--bad)}.verdict.warn{border-color:var(--warn)}
+table{border-collapse:collapse;width:100%;margin-top:8px;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+#log{max-height:360px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:8px}
+#log div{font:12px/1.4 var(--mono);white-space:pre-wrap;word-break:break-all}
+#log .mk{color:var(--accent);font-weight:700}
+#log .err{color:var(--bad)}
+#log .dim{color:var(--muted)}
+ol,ul{padding-left:20px;margin:6px 0}
+details summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Di2 Listener <span class="badge">read-only</span></h1>
+  <p class="sub">Watches what your Di2 rear derailleur reports over Bluetooth while you press each shifter, to see whether the left shifter's presses reach it. This page never sends commands or changes settings: it only reads values and turns on notifications, as any bike computer does.</p>
+
+  <section class="card">
+    <h2>1. Connect</h2>
+    <ul class="small muted">
+      <li>Put the bike on a stand. Fully close E-TUBE and anything else connected to the Di2 (Zwift, bike computer apps). It accepts one Bluetooth connection at a time.</li>
+      <li>Wake the system by pressing a right shifter button, then tap Connect and pick the Di2 in the list.</li>
+    </ul>
+    <div class="row">
+      <button class="primary" id="btnConnect">Connect</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+    </div>
+    <div class="status warn" id="status">Not connected</div>
+    <details style="margin-top:10px">
+      <summary>Options (if no Di2 data shows up)</summary>
+      <p class="small"><label><input type="checkbox" id="optWide" checked> Wide scan: allow ~500 candidate service IDs, including Shimano's ID pattern. Untick this if connecting fails with a type or security error.</label></p>
+      <p class="small" style="margin-bottom:0">Custom service IDs, one per line. To find the real ones, install the free <b>nRF Connect</b> app, connect to the Di2 there, copy each service's UUID, paste it here, then disconnect nRF Connect and reconnect here.</p>
+      <textarea id="optCustom" placeholder="e.g. 0000xxxx-5348-494d-414e-4f5f424c4500"></textarea>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>2. Guided test (about 1½ minutes)</h2>
+    <p class="small muted" style="margin-top:0">Four phases: hands off, right shifter, right shifter at its limit, left shifter. It compares what changes in each phase against the hands-off baseline.</p>
+    <div class="row">
+      <button class="primary" id="btnTest" disabled>Start test</button>
+      <button id="btnAbort" disabled>Stop</button>
+    </div>
+    <div id="testBox" hidden>
+      <div class="phase" id="tPhase"></div>
+      <div class="count" id="tCount"></div>
+      <div id="tText"></div>
+    </div>
+    <div id="result"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. Live data</h2>
+    <p class="small muted" style="margin-top:0">Each box is one data value the derailleur exposes. Boxes flash when the value changes; red bytes are the ones that changed.</p>
+    <div class="chars" id="chars"><div class="muted small">Connect to see data.</div></div>
+  </section>
+
+  <section class="card">
+    <h2>4. Log</h2>
+    <div class="row">
+      <button id="mkLeft">Mark: pressing left</button>
+      <button id="mkRight">Mark: pressing right</button>
+      <button id="mkIdle">Mark: hands off</button>
+      <button id="btnCopy">Copy log</button>
+      <button id="btnSave">Save log</button>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+// ---------- UUID helpers ----------
+const SIG = s => '0000' + s + '-0000-1000-8000-00805f9b34fb';
+const SHIM = s => '0000' + s + '-5348-494d-414e-4f5f424c4500'; // "SHIMANO_BLE" base pattern (unconfirmed guess)
+const h4 = n => n.toString(16).padStart(4, '0');
+const NAMES = {
+  '180a': 'Device Information', '180f': 'Battery', '1818': 'Cycling Power', '1816': 'Speed & Cadence',
+  '2a19': 'Battery Level', '2a29': 'Manufacturer', '2a24': 'Model Number', '2a25': 'Serial Number',
+  '2a26': 'Firmware Revision', '2a27': 'Hardware Revision', '2a28': 'Software Revision', '2a23': 'System ID', '2a50': 'PnP ID'
+};
+function normUuid(s) {
+  s = s.trim().toLowerCase();
+  if (/^(0x)?[0-9a-f]{4}$/.test(s)) return SIG(s.replace('0x', ''));
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)) return s;
+  return null;
+}
+function shortName(u) {
+  u = u.toLowerCase();
+  if (u.endsWith('-0000-1000-8000-00805f9b34fb')) { const s = u.slice(4, 8); return s + (NAMES[s] ? ' · ' + NAMES[s] : ''); }
+  if (u.endsWith('-5348-494d-414e-4f5f424c4500')) return 'Shimano ' + u.slice(4, 8);
+  return u;
+}
+const hex = u8 => Array.from(u8, b => b.toString(16).padStart(2, '0')).join(' ');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function hexDiff(u8, prev) {
+  return Array.from(u8, (b, i) => {
+    const t = b.toString(16).padStart(2, '0');
+    return prev && (i >= prev.length || prev[i] !== b) ? '<b>' + t + '</b>' : t;
+  }).join(' ');
+}
+const eq = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
+
+// ---------- storage (optional conveniences) ----------
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('di2listener.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('di2listener.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const $ = id => document.getElementById(id);
+$('optWide').checked = store.get('wide', true);
+$('optCustom').value = store.get('custom', '');
+$('optWide').onchange = () => store.set('wide', $('optWide').checked);
+$('optCustom').oninput = () => store.set('custom', $('optCustom').value);
+
+// ---------- log ----------
+const LOG = [];
+const t0 = Date.now();
+function stamp() { const d = new Date(); return d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0'); }
+function log(msg, cls = '', html = null) {
+  const line = stamp() + '  ' + msg;
+  LOG.push(line); if (LOG.length > 20000) LOG.shift();
+  const box = $('log'), div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.innerHTML = esc(stamp()) + '  ' + (html ?? esc(msg));
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.appendChild(div);
+  while (box.childElementCount > 1500) box.firstChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+function setStatus(msg, cls) { const s = $('status'); s.textContent = msg; s.className = 'status ' + cls; }
+
+// ---------- Bluetooth (read-only: no write calls exist in this file) ----------
+let dev = null, server = null;
+const CH = [];          // characteristic entries
+let pollTimer = null, polling = false;
+
+function buildOptional() {
+  const set = new Set();
+  ['180a', '180f', '1818', '1816'].forEach(s => set.add(SIG(s)));
+  if ($('optWide').checked) {
+    for (let i = 0x1802; i <= 0x18ff; i++) if (i !== 0x1812) set.add(SIG(h4(i)));   // 0x1812 (HID) is blocked by browsers
+    for (let i = 0x1800; i <= 0x18ff; i++) set.add(SHIM(h4(i)));
+  }
+  $('optCustom').value.split(/[\s,]+/).filter(Boolean).forEach(s => {
+    const u = normUuid(s); if (u) set.add(u); else log('Ignored custom ID (not a UUID): ' + s, 'err');
+  });
+  return [...set];
+}
+
+async function connect() {
+  if (!navigator.bluetooth) { setStatus('This browser has no Web Bluetooth. Use Chrome on Windows/Android, or Bluefy on iPad.', 'bad'); return; }
+  const optionalServices = buildOptional();
+  log('Opening device picker (' + optionalServices.length + ' service IDs allowed)…', 'dim');
+  try {
+    dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices });
+  } catch (e) {
+    log('No device chosen: ' + e.message, 'err');
+    if (/type|security|uuid/i.test(e.name + e.message)) log('If this keeps failing, open Options and untick Wide scan.', 'err');
+    return;
+  }
+  dev.addEventListener('gattserverdisconnected', onDisconnected);
+  try { await setup(); }
+  catch (e) { log('Connection failed: ' + e.message, 'err'); setStatus('Connection failed. Wake the Di2 (press a shifter) and make sure E-TUBE is closed, then try again.', 'bad'); try { dev.gatt.disconnect(); } catch (_) {} }
+}
+
+async function setup() {
+  setStatus('Connecting to ' + (dev.name || 'device') + '…', 'warn');
+  server = await dev.gatt.connect();
+  log('Connected to ' + (dev.name || dev.id));
+  CH.length = 0; $('chars').innerHTML = '';
+  let svcs = [];
+  try { svcs = await server.getPrimaryServices(); } catch (e) { log('Could not list services: ' + e.message, 'err'); }
+  if (!svcs.length) log('None of the allowed services were found. Use Options → custom service IDs (see the nRF Connect tip).', 'err');
+  for (const svc of svcs) {
+    let chars = [];
+    try { chars = await svc.getCharacteristics(); } catch (e) { log('Service ' + shortName(svc.uuid) + ': could not list values (' + e.message + ')', 'err'); continue; }
+    log('Service ' + shortName(svc.uuid) + ' — ' + chars.length + ' value(s)', 'dim');
+    chars.forEach((c, i) => register(svc, c, i));
+  }
+  // one-off reads, then subscriptions (sequential: GATT allows one operation at a time)
+  for (const e of CH) {
+    if (e.c.properties.read) {
+      try { update(e, await e.c.readValue(), 'read'); }
+      catch (err) { e.readErr = true; e.el.querySelector('.val').textContent = 'read refused (' + err.message + ')'; log(e.label + ': read refused — ' + err.message, 'dim'); }
+    }
+  }
+  for (const e of CH) {
+    if (e.c.properties.notify || e.c.properties.indicate) {
+      e.c.addEventListener('characteristicvaluechanged', ev => update(e, ev.target.value, 'notify'));
+      try { await e.c.startNotifications(); e.sub = true; }
+      catch (err) { log(e.label + ': could not subscribe — ' + err.message, 'dim'); }
+    }
+  }
+  if (!CH.length) $('chars').innerHTML = '<div class="muted small">No readable data found.</div>';
+  const subs = CH.filter(e => e.sub).length;
+  setStatus('Connected: ' + (dev.name || 'device') + ' — ' + svcs.length + ' service(s), ' + CH.length + ' value(s), ' + subs + ' live', 'ok');
+  $('btnConnect').disabled = true; $('btnDisconnect').disabled = false; $('btnTest').disabled = !CH.length;
+}
+
+function register(svc, c, i) {
+  const p = c.properties, props = [p.read && 'read', p.notify && 'notify', p.indicate && 'indicate', (p.write || p.writeWithoutResponse) && 'writable (never used)'].filter(Boolean).join(', ');
+  const e = { key: svc.uuid + '|' + c.uuid + '|' + i, svc, c, label: shortName(svc.uuid) + ' / ' + shortName(c.uuid), props, last: null, count: 0, readErr: false, sub: false, el: null };
+  const el = document.createElement('div'); el.className = 'ch';
+  el.innerHTML = '<div class="top"><span class="mono">' + esc(e.label) + '</span><span class="small muted cnt">0 updates</span></div>' +
+    '<div class="small muted">' + esc(props || 'no readable properties') + '</div><div class="mono hex val">–</div>';
+  e.el = el; $('chars').appendChild(el); CH.push(e);
+}
+
+function update(e, dv, src) {
+  const u8 = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength).slice();
+  const prev = e.last, changed = !eq(prev, u8);
+  e.count++; e.last = u8;
+  e.el.querySelector('.cnt').textContent = e.count + ' update' + (e.count === 1 ? '' : 's');
+  let shown = hexDiff(u8, prev) || '(empty)';
+  if (e.c.uuid.startsWith('00002a19') && u8.length) shown += '  → ' + u8[0] + '%';
+  if (u8.length && u8.every(b => b >= 0x20 && b < 0x7f)) shown += '  "' + esc(new TextDecoder().decode(u8)) + '"';
+  e.el.querySelector('.val').innerHTML = shown;
+  if (changed) {
+    e.el.classList.remove('flash'); void e.el.offsetWidth; e.el.classList.add('flash');
+    setTimeout(() => e.el.classList.remove('flash'), 120);
+    log(e.label + ' [' + src + '] ' + hex(u8), '', esc(e.label + ' [' + src + '] ') + '<span class="hex">' + hexDiff(u8, prev) + '</span>');
+  }
+  testRecord(e, u8, changed);
+}
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(async () => {
+    if (polling || !server || !server.connected) return;
+    polling = true;
+    try {
+      for (const e of CH) {
+        if (e.c.properties.read && !e.sub && !e.readErr) { try { update(e, await e.c.readValue(), 'poll'); } catch (_) {} }
+      }
+    } finally { polling = false; }
+  }, 1000);
+}
+function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+
+function disconnect() { if (dev && dev.gatt.connected) dev.gatt.disconnect(); }
+function onDisconnected() {
+  log('Disconnected', 'err'); setStatus('Disconnected', 'bad'); stopPolling(); server = null;
+  if (test.active) abortTest('the Di2 disconnected');
+  $('btnConnect').disabled = false; $('btnDisconnect').disabled = true; $('btnTest').disabled = true;
+}
+
+// ---------- guided test ----------
+const PHASES = [
+  { key: 'idle', prep: 3, secs: 10, title: 'Hands off', text: "Don't touch the shifters. This records the background activity." },
+  { key: 'right', prep: 4, secs: 15, title: 'Right shifter', text: 'Press both RIGHT shift buttons a few times, so the rear gears move.' },
+  { key: 'limit', prep: 10, secs: 12, title: 'Right shifter at its limit', prepText: 'Get ready: shift into the SMALLEST (hardest) rear cog now.', text: "Keep pressing the RIGHT button that would shift even harder. The gear can't change, so any reaction means the button presses themselves are visible." },
+  { key: 'left', prep: 4, secs: 15, title: 'Left shifter', text: 'Press both LEFT shift buttons a few times.' }
+];
+const test = { active: false, phase: null, data: {}, idleVals: {}, timer: null };
+
+function testRecord(e, u8, changed) {
+  if (!test.active || !test.phase) return;
+  const k = test.phase.key, d = (test.data[k] ||= {}), r = (d[e.key] ||= { n: 0, fresh: 0 });
+  r.n++;
+  const h = hex(u8);
+  if (k === 'idle') { (test.idleVals[e.key] ||= new Set()).add(h); if (changed) r.fresh++; }
+  else if (changed && !(test.idleVals[e.key] && test.idleVals[e.key].has(h))) r.fresh++;
+}
+
+function startTest() {
+  if (!server || !server.connected) return;
+  Object.assign(test, { active: true, phase: null, data: {}, idleVals: {} });
+  $('result').innerHTML = ''; $('testBox').hidden = false;
+  $('btnTest').disabled = true; $('btnAbort').disabled = false;
+  // seed the baseline with the current values so "no change" isn't counted as new
+  CH.forEach(e => { if (e.last) (test.idleVals[e.key] ||= new Set()).add(hex(e.last)); });
+  startPolling();
+  log('=== Guided test started ===', 'mk');
+  runPhase(0);
+}
+
+function runPhase(i) {
+  if (!test.active) return;
+  if (i >= PHASES.length) return finishTest();
+  const ph = PHASES[i];
+  let end = Date.now() + ph.prep * 1000, prepping = true;
+  test.phase = null;
+  $('tPhase').textContent = 'Next: ' + ph.title;
+  $('tText').textContent = ph.prepText || 'Get ready…';
+  const tick = () => {
+    if (!test.active) return;
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    $('tCount').textContent = left;
+    if (Date.now() < end) return;
+    if (prepping) {
+      prepping = false; end = Date.now() + ph.secs * 1000; test.phase = ph;
+      $('tPhase').textContent = 'Now: ' + ph.title; $('tText').textContent = ph.text;
+      log('--- Phase: ' + ph.title + ' (' + ph.secs + ' s) ---', 'mk');
+      if (navigator.vibrate) try { navigator.vibrate(150); } catch (_) {}
+    } else {
+      clearInterval(test.timer); test.phase = null; runPhase(i + 1);
+    }
+  };
+  clearInterval(test.timer); test.timer = setInterval(tick, 200); tick();
+}
+
+function abortTest(why) {
+  clearInterval(test.timer); test.active = false; test.phase = null; stopPolling();
+  $('testBox').hidden = true; $('btnAbort').disabled = true; $('btnTest').disabled = !(server && server.connected);
+  log('=== Test stopped: ' + why + ' ===', 'mk');
+  $('result').innerHTML = '<div class="verdict warn">Test stopped (' + esc(why) + '). Start it again when ready.</div>';
+}
+
+function flagged(key) {
+  const ph = PHASES.find(p => p.key === key), idle = test.data.idle || {}, d = test.data[key] || {};
+  const idleSecs = PHASES[0].secs;
+  return CH.filter(e => {
+    const r = d[e.key]; if (!r || r.fresh < 2) return false;
+    const idleRate = ((idle[e.key] && idle[e.key].fresh) || 0) / idleSecs;
+    return r.fresh / ph.secs > 2 * idleRate + 0.15;
+  });
+}
+
+function finishTest() {
+  clearInterval(test.timer); test.active = false; stopPolling();
+  $('testBox').hidden = true; $('btnAbort').disabled = true; $('btnTest').disabled = false;
+  const R = flagged('right'), L = flagged('limit'), Lf = flagged('left');
+  let cls, msg;
+  if (Lf.length) {
+    cls = 'good'; msg = '<b>The left shifter is reaching the derailleur.</b> Its presses showed up in the data, so its battery and radio work. The fault is more likely the front derailleur, its wire, or a setting. Check the front derailleur\'s wire is fully plugged in at both ends, then check E-TUBE.';
+  } else if (L.length) {
+    cls = 'bad'; msg = '<b>The left shifter is not reaching the derailleur.</b> Right-shifter presses show up even when the gear can\'t change, so button presses are visible here — but nothing came from the left. Most likely: a flat or loose CR1632, lost pairing, or damage under the hood. Fit a fresh battery, then re-pair the left shifter in E-TUBE.';
+  } else if (R.length) {
+    cls = 'warn'; msg = '<b>Not conclusive.</b> Right-shifter gear changes show up, but presses at the limit didn\'t, so this data seems to show gear position only, not button presses. With no reaction from the left shifter, either the left shifter isn\'t transmitting, or it is but the front derailleur isn\'t moving. Check whether the left shifter is listed in E-TUBE\'s connected units to tell these apart.';
+  } else {
+    cls = 'warn'; msg = '<b>Can\'t tell from this data.</b> Neither shifter caused any visible change, so the values this page can see don\'t carry shifting information. Try the custom service IDs from nRF Connect (Options), or use E-TUBE\'s connected-units list.';
+  }
+  const row = (name, list) => '<tr><td>' + name + '</td><td>' + (list.length ? list.map(e => esc(e.label)).join('<br>') : '<span class="muted">no reaction</span>') + '</td></tr>';
+  $('result').innerHTML = '<div class="verdict ' + cls + '">' + msg + '</div>' +
+    '<table><tr><th>Phase</th><th>Values that reacted (beyond the hands-off baseline)</th></tr>' +
+    row('Right shifter', R) + row('Right shifter at its limit', L) + row('Left shifter', Lf) + '</table>' +
+    '<p class="small muted">Save the log and send it to Claude if you want the raw bytes checked.</p>';
+  log('=== Test finished. Right: ' + R.length + ', at limit: ' + L.length + ', left: ' + Lf.length + ' value(s) reacted ===', 'mk');
+}
+
+// ---------- export ----------
+function logText() { return 'Di2 Listener log — ' + new Date().toString() + '\nDevice: ' + (dev ? (dev.name || dev.id) : 'none') + '\n\n' + LOG.join('\n'); }
+$('btnSave').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([logText()], { type: 'text/plain' }));
+  a.download = 'di2-log-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.txt';
+  document.body.appendChild(a); a.click(); a.remove();
+};
+$('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(logText()); log('Log copied to clipboard', 'dim'); }
+  catch (e) { log('Copy failed (' + e.message + '); use Save log instead', 'err'); }
+};
+
+// ---------- wiring ----------
+$('btnConnect').onclick = connect;
+$('btnDisconnect').onclick = disconnect;
+$('btnTest').onclick = startTest;
+$('btnAbort').onclick = () => abortTest('stopped by you');
+$('mkLeft').onclick = () => log('>>> MARK: pressing LEFT shifter', 'mk');
+$('mkRight').onclick = () => log('>>> MARK: pressing RIGHT shifter', 'mk');
+$('mkIdle').onclick = () => log('>>> MARK: hands off', 'mk');
+if (!navigator.bluetooth) setStatus('This browser has no Web Bluetooth. Use Chrome on Windows/Android, or Bluefy on iPad.', 'bad');
+log('Ready. Read-only: this page contains no Bluetooth write calls.', 'dim');
+</script>
+</body>
+</html>
